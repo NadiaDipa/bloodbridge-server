@@ -41,6 +41,8 @@ const getPublicPendingRequests = async (req, res, next) => {
       DonationRequest.countDocuments(filter),
     ]);
 
+    // Public feed must stay fresh so newly posted pending requests appear promptly.
+    res.set("Cache-Control", "no-store");
     res.json({
       success: true,
       requests,
