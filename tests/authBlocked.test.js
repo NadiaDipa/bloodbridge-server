@@ -6,7 +6,7 @@ const jwt = require("jsonwebtoken");
 const env = require("../config/env");
 const User = require("../models/User");
 const { login } = require("../controllers/authController");
-const { protect, requireActive } = require("../middleware/auth");
+const { protect, requireActive, authorize } = require("../middleware/auth");
 const { errorHandler } = require("../middleware/errorHandler");
 const { createAppError } = require("../utils/validators");
 const {
@@ -246,6 +246,27 @@ describe("requireActive middleware blocked code", () => {
     assert.equal(nextArgs[0].statusCode, 403);
     assert.equal(nextArgs[0].message, ACCOUNT_BLOCKED_MESSAGE);
     assert.equal(nextArgs[0].code, ACCOUNT_BLOCKED_CODE);
+  });
+});
+
+describe("authorize middleware unrelated 403 handling", () => {
+  test("rejects unauthorized roles with 403 and no ACCOUNT_BLOCKED code", () => {
+    let nextArgs = null;
+    authorize("admin")(
+      { user: { _id: USER_ID, role: "donor", status: "active" } },
+      {},
+      (...args) => {
+        nextArgs = args;
+      }
+    );
+
+    assert.equal(nextArgs.length, 1);
+    assert.equal(nextArgs[0].statusCode, 403);
+    assert.equal(nextArgs[0].code, undefined);
+    assert.equal(
+      nextArgs[0].message,
+      "You do not have permission to perform this action."
+    );
   });
 });
 
