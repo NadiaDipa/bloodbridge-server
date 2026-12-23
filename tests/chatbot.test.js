@@ -6,6 +6,8 @@ const {
   askBloodDonationAI,
   SYSTEM_INSTRUCTION,
   detectUserLanguage,
+  isShortFollowUp,
+  resolveConversationLanguage,
   normalizeReply,
   replyMatchesLanguage,
 } = require("../utils/chatbot");
@@ -52,6 +54,82 @@ describe("chatbot language detection", () => {
   });
 });
 
+describe("chatbot conversation language resolution", () => {
+  test("detects the starting language for Bengali, English, and Banglish questions", () => {
+    assert.equal(resolveConversationLanguage("রক্ত দিতে কী কী লাগে?"), "bengali");
+    assert.equal(
+      resolveConversationLanguage("What should I do before donating blood?"),
+      "english"
+    );
+    assert.equal(
+      resolveConversationLanguage("rokto dite ki ki lage?"),
+      "banglish"
+    );
+  });
+
+  test("inherits the ongoing conversation language for short follow-ups", () => {
+    assert.equal(isShortFollowUp("haan"), true);
+    assert.equal(isShortFollowUp("why?"), true);
+    assert.equal(isShortFollowUp("tell me more"), true);
+    assert.equal(isShortFollowUp("kivabe?"), false);
+
+    assert.equal(
+      detectUserLanguage("haan", [
+        { role: "user", text: "আমি রক্ত দিতে চাই" },
+        { role: "assistant", text: "চমৎকার! আপনার রক্তের গ্রুপ কী?" },
+      ]),
+      "bengali"
+    );
+    assert.equal(
+      resolveConversationLanguage("haan", [
+        { role: "user", text: "ami rokto dite chai" },
+        { role: "assistant", text: "Onek bhalo! Apnar blood group ki?" },
+      ]),
+      "banglish"
+    );
+    assert.equal(
+      resolveConversationLanguage("why?", [
+        { role: "user", text: "Can I donate blood?" },
+        { role: "assistant", text: "You may be able to after screening." },
+      ]),
+      "english"
+    );
+    assert.equal(
+      resolveConversationLanguage("hmm", [
+        { role: "user", text: "রক্ত দেওয়ার নিয়ম কী?" },
+        { role: "assistant", text: "সাধারণ নিয়মগুলো হলো..." },
+      ]),
+      "bengali"
+    );
+  });
+
+  test("honors a clear language switch in a new full message", () => {
+    const bengaliHistory = [
+      { role: "user", text: "আমি রক্ত দিতে চাই" },
+      { role: "assistant", text: "আপনার রক্তের গ্রুপ কী?" },
+    ];
+    const banglishHistory = [
+      { role: "user", text: "ami rokto dite chai" },
+      { role: "assistant", text: "Apnar blood group ki?" },
+    ];
+
+    assert.equal(
+      resolveConversationLanguage("Can I donate blood?", bengaliHistory),
+      "english"
+    );
+    assert.equal(
+      resolveConversationLanguage("রক্ত দিতে কী কী লাগে?", banglishHistory),
+      "bengali"
+    );
+    assert.equal(
+      resolveConversationLanguage("rokto dite ki ki lage?", [
+        { role: "user", text: "Can I donate blood?" },
+      ]),
+      "banglish"
+    );
+  });
+});
+
 describe("normalizeReply", () => {
   test("joins wrapped lines with spaces instead of concatenating words", () => {
     assert.equal(normalizeReply("hello\nworld"), "hello world");
@@ -94,6 +172,16 @@ describe("system instruction", () => {
     assert.match(SYSTEM_INSTRUCTION, /STRICT SCRIPT RULE/i);
     assert.match(SYSTEM_INSTRUCTION, /under 18/i);
     assert.match(SYSTEM_INSTRUCTION, /Do not invent specific donors/i);
+  });
+
+  test("keeps answers focused on blood donation and defers personal medical concerns", () => {
+    assert.match(SYSTEM_INSTRUCTION, /RELEVANCE AND PERSONAL MEDICAL CONCERNS/);
+    assert.match(SYSTEM_INSTRUCTION, /Stay strictly within blood donation topics/i);
+    assert.match(SYSTEM_INSTRUCTION, /unrelated topic/i);
+    assert.match(SYSTEM_INSTRUCTION, /do not diagnose, do not give medical advice/i);
+    assert.match(SYSTEM_INSTRUCTION, /qualified healthcare professional or the blood bank physician/i);
+    assert.match(SYSTEM_INSTRUCTION, /Do not invent medical facts, numbers, or unsafe advice/i);
+    assert.match(SYSTEM_INSTRUCTION, /eligibility guidelines, preparation, the donation process, aftercare/i);
   });
 });
 
@@ -143,6 +231,132 @@ describe("askBloodDonationAI", () => {
     const lastContent = requests[0].body.contents.at(-1);
     assert.equal(lastContent.role, "user");
     assert.equal(lastContent.parts[0].text, "ami rokto dite chai");
+  });
+
+  test("answers Bengali questions in Bengali with the Bengali directive", async () => {
+    env.gemini.apiKey = "test-key";
+    const requests = [];
+    const bengaliReply =
+      "হ্যাঁ, সাধারণত সুস্থ প্রাপ্তবয়স্করা রক্ত দিতে পারেন। বিস্তারিত যোগ্যতা জানতে রক্ত ব্যাংকের চিকিৎসকের পরামর্শ নিন।";
+    global.fetch = async (_url, options) => {
+      requests.push(JSON.parse(options.body));
+      return geminiResponse(bengaliReply);
+    };
+
+    const result = await askBloodDonationAI("রক্ত দিতে কী কী লাগে?");
+
+    assert.equal(result.configured, true);
+    assert.equal(result.reply, bengaliReply);
+    assert.equal(requests.length, 1);
+    assert.match(
+      requests[0].system_instruction.parts[0].text,
+      /The user wrote in Bengali script\. Reply naturally in Bengali script/
+    );
+    assert.equal(
+      requests[0].contents.at(-1).parts[0].text,
+      "রক্ত দিতে কী কী লাগে?"
+    );
+  });
+
+  test("answers English questions in English with the English directive", async () => {
+    env.gemini.apiKey = "test-key";
+    const requests = [];
+    const englishReply =
+      "Most healthy adults can donate blood after a simple screening. Please consult a qualified healthcare professional for personal medical concerns.";
+    global.fetch = async (_url, options) => {
+      requests.push(JSON.parse(options.body));
+      return geminiResponse(englishReply);
+    };
+
+    const result = await askBloodDonationAI(
+      "What should I do before donating blood?"
+    );
+
+    assert.equal(result.configured, true);
+    assert.equal(result.reply, englishReply);
+    assert.equal(requests.length, 1);
+    assert.match(
+      requests[0].system_instruction.parts[0].text,
+      /The user wrote in English\. Reply naturally in English only/
+    );
+  });
+
+  test("answers Banglish questions naturally in Banglish with the Banglish directive", async () => {
+    env.gemini.apiKey = "test-key";
+    const requests = [];
+    const banglishReply =
+      "Haan, apni generally rokto dite paren jodi sustho thaken. Personal medical concern thakle qualified doctor-er sathe kotha bolun.";
+    global.fetch = async (_url, options) => {
+      requests.push(JSON.parse(options.body));
+      return geminiResponse(banglishReply);
+    };
+
+    const result = await askBloodDonationAI("rokto dite ki ki lage?");
+
+    assert.equal(result.configured, true);
+    assert.equal(result.reply, banglishReply);
+    assert.equal(requests.length, 1);
+    const prompt = requests[0].system_instruction.parts[0].text;
+    assert.match(prompt, /The user wrote in Banglish/);
+    assert.match(prompt, /ONLY Latin\/English letters/);
+  });
+
+  test("keeps the conversation language for a Bengali follow-up and preserves history", async () => {
+    env.gemini.apiKey = "test-key";
+    const requests = [];
+    const bengaliReply = "হ্যাঁ, আপনার রক্তের গ্রুপ কী?";
+    global.fetch = async (_url, options) => {
+      requests.push(JSON.parse(options.body));
+      return geminiResponse(bengaliReply);
+    };
+
+    const history = [
+      { role: "user", text: "আমি রক্ত দিতে চাই" },
+      { role: "assistant", text: "চমৎকার! আপনি কি প্রথমবার রক্ত দিচ্ছেন?" },
+    ];
+    const result = await askBloodDonationAI("haan", history);
+
+    assert.equal(result.reply, bengaliReply);
+    assert.equal(requests.length, 1);
+    assert.match(
+      requests[0].system_instruction.parts[0].text,
+      /The user wrote in Bengali script\. Reply naturally in Bengali script/
+    );
+    assert.doesNotMatch(
+      requests[0].system_instruction.parts[0].text,
+      /The user wrote in Banglish/
+    );
+    assert.deepEqual(
+      requests[0].contents.map((item) => item.parts[0].text),
+      [
+        "আমি রক্ত দিতে চাই",
+        "চমৎকার! আপনি কি প্রথমবার রক্ত দিচ্ছেন?",
+        "haan",
+      ]
+    );
+  });
+
+  test("keeps the conversation language for a Banglish follow-up", async () => {
+    env.gemini.apiKey = "test-key";
+    const requests = [];
+    const banglishReply = "Haan, apnar blood group ki?";
+    global.fetch = async (_url, options) => {
+      requests.push(JSON.parse(options.body));
+      return geminiResponse(banglishReply);
+    };
+
+    const history = [
+      { role: "user", text: "ami rokto dite chai" },
+      { role: "assistant", text: "Onek bhalo! Apnar blood group ki?" },
+    ];
+    const result = await askBloodDonationAI("haan", history);
+
+    assert.equal(result.reply, banglishReply);
+    assert.equal(requests.length, 1);
+    assert.match(
+      requests[0].system_instruction.parts[0].text,
+      /The user wrote in Banglish/
+    );
   });
 
   test("keeps the first reply when the corrective retry fails", async () => {

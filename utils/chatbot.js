@@ -29,6 +29,12 @@ SCOPE:
 - General educational information about blood donation eligibility guidelines, preparation before donating, what happens during donation, aftercare and recovery, and general blood group/compatibility facts.
 - Helping users find donors: guide them to BloodBridge's Donor Directory/Search page where they can filter active donors by blood group, district, and upazila, or to a local blood bank or hospital if they need help urgently. Do not invent specific donors, availability, verification status, or contact details.
 
+RELEVANCE AND PERSONAL MEDICAL CONCERNS:
+- Stay strictly within blood donation topics: eligibility guidelines, preparation, the donation process, aftercare, and general blood group facts.
+- If the user asks about an unrelated topic, politely explain in the same language that you can only help with blood donation questions, then invite them to ask a donation-related question. Do not answer unrelated questions.
+- If the user asks about personal symptoms, a medical condition, medication, pregnancy, surgery, test results, or whether donating is safe for them personally, do not diagnose, do not give medical advice, and do not confirm eligibility. Clearly recommend consulting a qualified healthcare professional or the blood bank physician.
+- Do not invent medical facts, numbers, or unsafe advice.
+
 COMPLAINTS, FRUSTRATION, AND PLATFORM LIMITATIONS:
 - If the user complains or sounds frustrated (for example: no donor found, nobody responded, a request is still pending, the platform did not solve their problem, or a payment/technical issue), first acknowledge their feeling briefly and empathetically. Never sound defensive, dismissive, or robotic, and never blame the user.
 - Be honest about what BloodBridge is: a connection/listing platform that helps donors, patients, and volunteers find each other. It cannot guarantee that a donor will be available, respond, or be medically eligible. Never promise "you will definitely get a donor/blood" or give false reassurance.
@@ -96,7 +102,19 @@ const countBanglishWords = (text) =>
 const countEnglishWords = (text) =>
   getLatinWords(text).filter((word) => ENGLISH_WORDS.has(word)).length;
 
-const detectUserLanguage = (message) => {
+// Backchannel or short continuation words that should inherit the language of
+// the ongoing conversation instead of starting a new language on their own.
+const SHORT_FOLLOW_UP_WORDS = new Set([
+  "haan", "han", "ha", "yes", "yeah", "yep", "yup",
+  "na", "nah", "no", "nope", "nai", "not",
+  "ok", "okay", "hmm", "hm", "thanks", "thank", "thx",
+  "please", "pls", "help", "why", "how", "what", "when", "where", "who", "which",
+  "bujhlam", "bujhchi", "bhalo", "valo", "thik", "ache", "achha", "acha",
+  "oh", "really", "sure", "right", "got", "it", "then", "and", "but", "so",
+  "more", "detail", "details", "explain", "tell", "me",
+]);
+
+const detectMessageLanguage = (message) => {
   if (BENGALI_SCRIPT_RE.test(message)) return "bengali";
 
   const banglish = countBanglishWords(message);
@@ -106,6 +124,47 @@ const detectUserLanguage = (message) => {
   if (english > 0) return "english";
   return "latin";
 };
+
+const isShortFollowUp = (message) => {
+  const text = String(message || "").trim();
+  if (!text) return false;
+  if (BENGALI_SCRIPT_RE.test(text)) return false;
+
+  const words = getLatinWords(text);
+  if (words.length === 0) return true;
+  return (
+    words.length <= 3 &&
+    words.every((word) => SHORT_FOLLOW_UP_WORDS.has(word))
+  );
+};
+
+// History-aware detection: short/ambiguous follow-ups inherit the language of
+// the most recent user message in the conversation.
+const detectUserLanguage = (message, history = []) => {
+  const detected = detectMessageLanguage(message);
+  const previousUserLanguages = (Array.isArray(history) ? history : [])
+    .filter(
+      (item) =>
+        item &&
+        item.role !== "assistant" &&
+        typeof item.text === "string"
+    )
+    .slice(-6)
+    .map((item) => detectMessageLanguage(item.text))
+    .filter((language) => language !== "latin");
+
+  const previous =
+    previousUserLanguages.length > 0
+      ? previousUserLanguages[previousUserLanguages.length - 1]
+      : null;
+
+  if (!previous) return detected;
+  if (detected === "latin" || isShortFollowUp(message)) return previous;
+  return detected;
+};
+
+const resolveConversationLanguage = (message, history = []) =>
+  detectUserLanguage(message, history);
 
 const normalizeReply = (text) =>
   String(text)
@@ -244,7 +303,7 @@ const askBloodDonationAI = async (userMessage, history = []) => {
     );
   };
 
-  const userLanguage = detectUserLanguage(userMessage);
+  const userLanguage = resolveConversationLanguage(userMessage, validHistory);
   let rawReply = await requestGemini(buildLanguageDirective(userLanguage));
 
   if (!replyMatchesLanguage(rawReply, userLanguage)) {
@@ -281,6 +340,8 @@ module.exports = {
   SYSTEM_INSTRUCTION,
   BENGALI_SCRIPT_RE,
   detectUserLanguage,
+  isShortFollowUp,
+  resolveConversationLanguage,
   normalizeReply,
   replyMatchesLanguage,
   languageFitScore,
