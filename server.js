@@ -31,30 +31,64 @@ app.use(
   })
 );
 
+const SSLCOMMERZ_CALLBACK_PATHS = new Set([
+  "/api/fundings/sslcommerz/success",
+  "/api/fundings/sslcommerz/fail",
+  "/api/fundings/sslcommerz/cancel",
+  "/api/fundings/sslcommerz/ipn",
+]);
+
+const isSslCommerzCallbackOrigin = (origin) => {
+  if (origin === undefined || origin === "null") return true;
+  const normalized = origin.replace(/\/+$/, "").toLowerCase();
+  return (
+    normalized === "https://sslcommerz.com" ||
+    normalized.endsWith(".sslcommerz.com")
+  );
+};
+
 // CORS configured for allowed frontend origins
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      // Allow server-to-server requests, payment callbacks, and health checks without Origin
-      if (!origin) return callback(null, true);
-      const normalized = origin.replace(/\/+$/, "");
-      if (env.clientUrls.includes(normalized)) {
-        return callback(null, true);
-      }
-      // Allow SSLCommerz sandbox/live form POST callbacks
-      if (
-        normalized.endsWith(".sslcommerz.com") ||
-        normalized === "https://sslcommerz.com"
-      ) {
-        return callback(null, true);
-      }
-      return callback(new Error(`CORS policy blocked origin: ${origin}`));
-    },
-    credentials: true,
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
-  })
-);
+const corsMiddleware = cors({
+  origin: (origin, callback) => {
+    // Allow server-to-server requests, payment callbacks, and health checks without Origin
+    if (!origin) return callback(null, true);
+    const normalized = origin.replace(/\/+$/, "");
+    if (env.clientUrls.includes(normalized)) {
+      return callback(null, true);
+    }
+    // Allow SSLCommerz sandbox/live form POST callbacks
+    if (
+      normalized.endsWith(".sslcommerz.com") ||
+      normalized === "https://sslcommerz.com"
+    ) {
+      return callback(null, true);
+    }
+    return callback(new Error(`CORS policy blocked origin: ${origin}`));
+  },
+  credentials: true,
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"],
+});
+
+// SSLCommerz browser callbacks can arrive as top-level form navigations with
+// Origin: null (and IPN arrives server-to-server without Origin). Let only those
+// exact callback routes skip CORS so no wildcard/null ACAO header is emitted;
+// payment authenticity is still enforced by server-side transaction validation.
+app.use((req, res, next) => {
+  const normalizedPath = (req.path || "")
+    .replace(/\/+$/, "")
+    .toLowerCase();
+  const requestOrigin = req.get("origin");
+
+  if (
+    SSLCOMMERZ_CALLBACK_PATHS.has(normalizedPath) &&
+    isSslCommerzCallbackOrigin(requestOrigin)
+  ) {
+    return next();
+  }
+
+  return corsMiddleware(req, res, next);
+});
 
 // Rate limiting
 const apiLimiter = rateLimit({
@@ -121,7 +155,10 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-// Ensure DB connection before API routes (helps serverless & cold starts)
+// Chatbot does not require MongoDB, so mount it before DB connection middleware
+app.use("/api/chatbot", chatLimiter, chatbotRoutes);
+
+// Ensure DB connection before database-backed API routes (helps serverless & cold starts)
 app.use("/api", async (_req, _res, next) => {
   try {
     await connectDB();
@@ -140,7 +177,6 @@ app.use("/api/content", contentRoutes);
 app.use("/api/contact", contactRoutes);
 app.use("/api/stats", statsRoutes);
 app.use("/api/upload", uploadRoutes);
-app.use("/api/chatbot", chatLimiter, chatbotRoutes);
 
 // 404 and centralized error handling
 app.use(notFound);
