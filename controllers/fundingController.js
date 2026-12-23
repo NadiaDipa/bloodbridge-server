@@ -240,14 +240,26 @@ const getFundingStatus = async (req, res, next) => {
   try {
     const tranId = sanitizeString(req.params.transactionId, 120);
     const funding = await Funding.findOne({ transactionId: tranId }).select(
-      "transactionId amount currency status paidAt donorName"
+      "user transactionId amount currency status paidAt donorName"
     );
     if (!funding) {
       return next(createAppError("Transaction not found.", 404));
     }
+
+    const isOwner =
+      funding.user &&
+      funding.user.toString() === req.user._id.toString();
+    if (!isOwner && req.user.role !== "admin") {
+      return next(createAppError("Transaction not found.", 404));
+    }
+
+    const fundingData =
+      typeof funding.toObject === "function" ? funding.toObject() : { ...funding };
+    delete fundingData.user;
+
     res.json({
       success: true,
-      funding,
+      funding: fundingData,
     });
   } catch (err) {
     next(err);
@@ -262,4 +274,5 @@ module.exports = {
   handleCancel,
   handleIpn,
   getFundingStatus,
+  verifyAndFinalizePayment,
 };
