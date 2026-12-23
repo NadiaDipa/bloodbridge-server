@@ -32,13 +32,13 @@ router.post("/", protect, requireActive, createRequest);
 // Active authenticated user: confirm donation (atomic pending -> inprogress)
 router.post("/:id/donate", protect, requireActive, donateToRequest);
 
-// Owner or Admin or Volunteer: update status (owner restricted to inprogress -> done/canceled)
-router.patch("/:id/status", protect, updateRequestStatus);
+// Owner or Admin or Volunteer (active accounts): only inprogress -> done/canceled
+router.patch("/:id/status", protect, requireActive, updateRequestStatus);
 
-// Owner or Admin only: edit full request details (volunteer forbidden)
-router.patch("/:id", protect, updateRequest);
+// Active Owner or Admin only: edit full request details (volunteer forbidden)
+router.patch("/:id", protect, requireActive, updateRequest);
 
-// Owner or Admin only: delete request (volunteer forbidden)
-router.delete("/:id", protect, deleteRequest);
+// Active Owner or Admin only: delete request (volunteer forbidden)
+router.delete("/:id", protect, requireActive, deleteRequest);
 
 module.exports = router;

@@ -170,6 +170,15 @@ const getRequestById = async (req, res, next) => {
   }
 };
 
+const ALLOWED_STATUS_TRANSITIONS = {
+  inprogress: new Set(["done", "canceled"]),
+};
+
+const isValidStatusTransition = (from, to) => {
+  const allowed = ALLOWED_STATUS_TRANSITIONS[from];
+  return Boolean(allowed && allowed.has(to));
+};
+
 const validateRequestFields = (body) => {
   const recipientName = sanitizeString(body.recipientName, 120);
   const recipientDistrict = sanitizeString(body.recipientDistrict, 80);
@@ -388,37 +397,37 @@ const updateRequestStatus = async (req, res, next) => {
       );
     }
 
-    // Owners can only mark their own inprogress request as done or canceled
-    if (!isAdminOrVolunteer) {
-      if (request.status !== "inprogress") {
-        return next(
-          createAppError(
-            "Only in-progress requests can be marked as done or canceled.",
-            400
-          )
-        );
-      }
-      if (status !== "done" && status !== "canceled") {
-        return next(
-          createAppError("You can only set status to done or canceled.", 400)
-        );
-      }
+    // Donation confirmation is the only path from pending -> inprogress.
+    // Completed/canceled requests are terminal; in-progress requests can only
+    // be finalized as done or canceled by their owner, a volunteer, or an admin.
+    if (!isValidStatusTransition(request.status, status)) {
+      const message =
+        request.status === "inprogress"
+          ? "In-progress requests can only be marked as done or canceled."
+          : "Only in-progress requests can be marked as done or canceled.";
+      return next(createAppError(message, 400));
     }
 
-    request.status = status;
-    if (status === "pending") {
-      request.donor = null;
-      request.donorName = "";
-      request.donorEmail = "";
-      request.donatedAt = null;
+    // Atomic status guard prevents a concurrent request from overwriting a
+    // terminal status once another request has already finalized it.
+    const updated = await DonationRequest.findOneAndUpdate(
+      { _id: id, status: "inprogress" },
+      { $set: { status } },
+      { new: true, runValidators: true }
+    );
+    if (!updated) {
+      return next(
+        createAppError(
+          "This request status changed. Please refresh and try again.",
+          409
+        )
+      );
     }
-
-    await request.save();
 
     res.json({
       success: true,
       message: `Donation request marked as ${status}.`,
-      request,
+      request: updated,
     });
   } catch (err) {
     next(err);
@@ -468,4 +477,5 @@ module.exports = {
   donateToRequest,
   updateRequestStatus,
   deleteRequest,
+  isValidStatusTransition,
 };
