@@ -1,6 +1,10 @@
 const bcrypt = require("bcryptjs");
 const User = require("../models/User");
-const { BLOOD_GROUPS } = require("../utils/constants");
+const {
+  BLOOD_GROUPS,
+  ACCOUNT_BLOCKED_CODE,
+  ACCOUNT_BLOCKED_MESSAGE,
+} = require("../utils/constants");
 const { signToken, setAuthCookie, clearAuthCookie } = require("../utils/jwt");
 const {
   sanitizeString,
@@ -108,6 +112,20 @@ const login = async (req, res, next) => {
     const isMatch = await bcrypt.compare(password, user.passwordHash);
     if (!isMatch) {
       return next(createAppError("Invalid email or password.", 401));
+    }
+
+    // Only reveal blocked status after the password is verified so wrong
+    // passwords and unknown emails keep the same generic response.
+    if (user.status === "blocked") {
+      clearAuthCookie(res);
+      return next(
+        createAppError(
+          ACCOUNT_BLOCKED_MESSAGE,
+          403,
+          undefined,
+          ACCOUNT_BLOCKED_CODE
+        )
+      );
     }
 
     const token = signToken(user);

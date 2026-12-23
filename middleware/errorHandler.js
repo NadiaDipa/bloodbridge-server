@@ -44,6 +44,10 @@ const errorHandler = (err, _req, res, _next) => {
     message,
   };
 
+  if (typeof err.code === "string" && err.statusCode) {
+    payload.code = err.code;
+  }
+
   if (err.details) {
     payload.details = err.details;
   }

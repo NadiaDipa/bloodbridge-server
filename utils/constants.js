@@ -18,6 +18,10 @@ const TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const PHONE_REGEX = /^[+0-9()\-\s]{7,20}$/;
 
+const ACCOUNT_BLOCKED_CODE = "ACCOUNT_BLOCKED";
+const ACCOUNT_BLOCKED_MESSAGE =
+  "Your account has been blocked. Please contact the administrator.";
+
 module.exports = {
   BLOOD_GROUPS,
   USER_ROLES,
@@ -29,4 +33,6 @@ module.exports = {
   DATE_REGEX,
   TIME_REGEX,
   PHONE_REGEX,
+  ACCOUNT_BLOCKED_CODE,
+  ACCOUNT_BLOCKED_MESSAGE,
 };

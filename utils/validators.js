@@ -48,10 +48,16 @@ const escapeRegex = (str) => {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 };
 
-const createAppError = (message, statusCode = 400, details = undefined) => {
+const createAppError = (
+  message,
+  statusCode = 400,
+  details = undefined,
+  code = undefined
+) => {
   const err = new Error(message);
   err.statusCode = statusCode;
   if (details) err.details = details;
+  if (code) err.code = code;
   return err;
 };
 

@@ -1,5 +1,9 @@
 const User = require("../models/User");
-const { COOKIE_NAME, verifyToken } = require("../utils/jwt");
+const { COOKIE_NAME, verifyToken, clearAuthCookie } = require("../utils/jwt");
+const {
+  ACCOUNT_BLOCKED_CODE,
+  ACCOUNT_BLOCKED_MESSAGE,
+} = require("../utils/constants");
 const { createAppError } = require("../utils/validators");
 
 const extractToken = (req) => {
@@ -14,7 +18,7 @@ const extractToken = (req) => {
   return null;
 };
 
-const protect = async (req, _res, next) => {
+const protect = async (req, res, next) => {
   try {
     const token = extractToken(req);
     if (!token) {
@@ -33,6 +37,18 @@ const protect = async (req, _res, next) => {
       return next(createAppError("Account no longer exists.", 401));
     }
 
+    if (user.status === "blocked") {
+      clearAuthCookie(res);
+      return next(
+        createAppError(
+          ACCOUNT_BLOCKED_MESSAGE,
+          403,
+          undefined,
+          ACCOUNT_BLOCKED_CODE
+        )
+      );
+    }
+
     req.user = user;
     next();
   } catch (err) {
@@ -47,8 +63,10 @@ const requireActive = (req, _res, next) => {
   if (req.user.status === "blocked") {
     return next(
       createAppError(
-        "Your account is currently blocked. Contact an administrator for assistance.",
-        403
+        ACCOUNT_BLOCKED_MESSAGE,
+        403,
+        undefined,
+        ACCOUNT_BLOCKED_CODE
       )
     );
   }
