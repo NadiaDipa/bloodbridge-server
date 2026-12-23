@@ -43,7 +43,10 @@ const register = async (req, res, next) => {
         createAppError("Password must be at least 6 characters long.", 400)
       );
     }
-    if (confirmPassword && password !== confirmPassword) {
+    if (!confirmPassword) {
+      return next(createAppError("Please confirm your password.", 400));
+    }
+    if (password !== confirmPassword) {
       return next(createAppError("Passwords do not match.", 400));
     }
     if (!isValidPhone(phone)) {
