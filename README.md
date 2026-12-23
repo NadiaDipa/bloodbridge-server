@@ -6,8 +6,8 @@ REST API backend for the **BloodBridge** full-stack blood donation management pl
 
 ## Links
 
-- **Live Frontend URL:** `https://your-bloodbridge-client.vercel.app` (placeholder)
-- **Live Backend URL:** `https://your-bloodbridge-server.onrender.com` (placeholder)
+- **Live Frontend URL:** https://bloodbridge-client-swart.vercel.app
+- **Live Backend URL:** https://bloodbridge-server-gamma.vercel.app
 - **Client GitHub Repository:** https://github.com/NadiaDipa/bloodbridge-client
 - **Server GitHub Repository:** https://github.com/NadiaDipa/bloodbridge-server
 
@@ -17,9 +17,9 @@ REST API backend for the **BloodBridge** full-stack blood donation management pl
 - Role-based authorization (`donor`, `volunteer`, `admin`) enforced strictly on backend middleware.
 - Blocked account enforcement (blocked users cannot create donation requests, donate, or initiate funding).
 - Active-only donor search filtered by blood group, district, and upazila.
-- Complete donation request lifecycle (`pending` -> `inprogress` -> `done` / `canceled`) with atomic updates to prevent duplicate donations.
+- Complete donation request lifecycle (`pending` -> `inprogress` -> `done` / `canceled`) with atomic updates to prevent duplicate donations. Only `inprogress` requests can be finalized as `done` or `canceled` (terminal states cannot be changed again), and blocked accounts cannot mutate requests.
 - Server-side ImageBB upload proxy so `IMGBB_API_KEY` stays private on the backend.
-- SSLCommerz Sandbox funding integration with strict server-side transaction validation and idempotent duplicate protection.
+- SSLCommerz Sandbox funding integration with strict server-side transaction validation, idempotent duplicate protection, private transaction status (owner/admin only), and scoped CORS handling for `Origin: null` / SSLCommerz payment callbacks without allowing null origins globally.
 - Admin-only homepage content management (announcements, featured info, notices, general info).
 - Contact form persistence.
 - Optional Gemini-powered blood donation educational AI assistant (fails gracefully with a friendly message if no API key is configured).
@@ -51,10 +51,13 @@ SSLCOMMERZ_STORE_ID=your_sandbox_store_id
 SSLCOMMERZ_STORE_PASSWORD=your_sandbox_store_password
 SSLCOMMERZ_IS_LIVE=false
 GEMINI_API_KEY=
-GEMINI_MODEL=gemini-2.0-flash
+GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
-> Note: The server also reads `MongoDB_URI` as a fallback if that casing is used in local environments.
+> Notes:
+> - The server also reads `MongoDB_URI` as a fallback if that casing is used in local environments.
+> - `SERVER_URL` is used to build SSLCommerz callback URLs. On Vercel it can be omitted: the server falls back to `VERCEL_PROJECT_PRODUCTION_URL`, then `VERCEL_URL`, and finally `http://localhost:PORT` outside Vercel. An explicit `SERVER_URL` always wins.
+> - Keep `SSLCOMMERZ_IS_LIVE=false` unless you have intentionally enabled live payment credentials.
 
 ## Local Installation & Running
 
@@ -101,11 +104,12 @@ Remove the temporary `ADMIN_PASSWORD` variable from `.env` or shell history afte
 | `GET` | `/api/donation-requests/:id` | Auth | View single donation request details |
 | `POST` | `/api/donation-requests` | Active Auth | Create a new pending donation request |
 | `POST` | `/api/donation-requests/:id/donate` | Active Auth | Atomically accept a pending request |
-| `PATCH` | `/api/donation-requests/:id/status` | Owner/Admin/Volunteer | Update request status |
-| `PATCH` | `/api/donation-requests/:id` | Owner/Admin | Edit request details |
-| `DELETE` | `/api/donation-requests/:id` | Owner/Admin | Delete donation request |
+| `PATCH` | `/api/donation-requests/:id/status` | Active Owner/Admin/Volunteer | Finalize an `inprogress` request as `done` or `canceled` (atomic; terminal states locked) |
+| `PATCH` | `/api/donation-requests/:id` | Active Owner/Admin | Edit request details |
+| `DELETE` | `/api/donation-requests/:id` | Active Owner/Admin | Delete donation request |
 | `GET` | `/api/fundings` | Public | Verified funding history and total |
 | `POST` | `/api/fundings/initiate` | Active Auth | Create SSLCommerz Sandbox payment session |
+| `GET` | `/api/fundings/status/:transactionId` | Owner/Admin | View one transaction status |
 | `POST/GET` | `/api/fundings/sslcommerz/*` | Gateway | Verified callbacks (`success`, `fail`, `cancel`, `ipn`) |
 | `GET` | `/api/content/public` | Public | List published homepage content |
 | `GET/POST/PATCH/DELETE` | `/api/content` | Admin | Manage homepage content |
@@ -116,10 +120,19 @@ Remove the temporary `ADMIN_PASSWORD` variable from `.env` or shell history afte
 | `POST` | `/api/upload/image` | Public | Upload profile image to ImageBB (max 5 MB) |
 | `POST` | `/api/chatbot` | Public | Educational blood donation AI assistant |
 
+## Testing
+
+```bash
+npm test
+```
+
+The test suite uses `node --test` and stubs Mongoose models / external services where needed, so it never connects to MongoDB Atlas or mutates production data. Tests cover donor search, registration validation, request status transitions and donation races, funding verification and status ownership, URL fallback resolution, CORS callback handling, and chatbot language/normalization behavior.
+
 ## Deployment Notes
 
-1. Deploy this repository to Render, Railway, or Fly.io with Node.js 20+.
-2. Set `NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET`, `CLIENT_URL` (comma-separated allowed frontend URLs), `SERVER_URL` (deployed backend URL), `IMGBB_API_KEY`, `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASSWORD`, and `SSLCOMMERZ_IS_LIVE=false`.
-3. Add your deployed frontend domain to `CLIENT_URL` so CORS allows browser requests.
-4. Set `SERVER_URL` to your deployed backend URL so SSLCommerz callbacks verify correctly.
-5. Verify `/api/health` returns `200 OK`.
+1. Deploy this repository to Vercel, Render, Railway, or Fly.io with Node.js 20+.
+2. Set `NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET`, `CLIENT_URL` (comma-separated allowed frontend URLs), `IMGBB_API_KEY`, `SSLCOMMERZ_STORE_ID`, `SSLCOMMERZ_STORE_PASSWORD`, `GEMINI_API_KEY`, and `SSLCOMMERZ_IS_LIVE=false`.
+3. Set `SERVER_URL` to your deployed backend HTTPS URL. On Vercel this may be omitted because the server falls back to Vercel's system URL (`VERCEL_PROJECT_PRODUCTION_URL` / `VERCEL_URL`); on other hosts, set it explicitly so SSLCommerz callbacks point to the deployed API.
+4. Add your deployed frontend origin (for example `https://bloodbridge-client-swart.vercel.app`) to `CLIENT_URL` so CORS allows browser requests and payment redirects return to the frontend.
+5. Keep `SSLCOMMERZ_IS_LIVE=false` for sandbox testing. SSLCommerz browser callbacks may arrive with `Origin: null`; only the exact `/api/fundings/sslcommerz/*` callback paths skip CORS for null/SSLCommerz origins, while payment authenticity is enforced server-side.
+6. Verify `/api/health` returns `200 OK` and check that a sandbox callback redirects to the deployed frontend `/funding` page.
